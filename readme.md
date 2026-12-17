@@ -1,68 +1,114 @@
-# 如何使用截图工具标定 ROI 缩小识别范围
+# ltzj_auto
 
-在自动化脚本（OCR 文字定位与图像模板匹配）中，通过设置 `Roi`（感兴趣区域）来限定搜索范围，可以带来两个核心收益：
+雷霆战机手游窗口自动化助手（Rust）。窗口识别 → 截图 → OCR / 模板匹配 → 点击，全链路本地运行，附 egui 图形界面。
 
-1. **大幅提升识别速度**：只裁剪并推理屏幕的一小块区域，避免全屏扫描带来的性能开销。
-2. **杜绝跨区域误触**：防止其他位置的相同文字（如顶部的“关闭”和弹窗中的“关闭”）相互干扰。
+## 功能特性
 
-本指南介绍如何配合在线本地工具 **[Online Image BBox Overlay & Measure](https://wsmlby.github.io/webtools/bbox.html)** 快速获取目标区域的 `Roi` 参数。
+- **窗口绑定**：按标题/进程名关键字匹配窗口，排除自身窗口，截图走 xcap
+- **识别**：PaddleOCR 文字识别（oar-ocr，模型自动下载）；图像模板匹配（imageproc，支持灰度/RGB 通道）
+- **点击**：前台物理点击（enigo）或后台静默点击（macOS CGEvent / Windows PostMessageW）
+- **GUI**：任务按钮一键执行、实时日志面板、前台模式自动置顶/最小化防抢焦点
+- **CLI**：本地直跑单个任务
+- **调试可视化**：模板匹配/OCR 每步落盘标注图，一眼定位匹配错位、阈值问题
 
----
+## 环境要求
 
-## 第一步：获取基准截图
+- Rust 2024 edition
+- macOS：需授权 `屏幕录制`、`辅助功能`（后台点击）、`自动化`（前台置顶）；连接窗口时自动预检并提示
+- Windows：无需额外权限
 
-运行项目中的截图方法，将当前游戏窗口保存为一张原始比例的参考图（例如基准分辨率 `744x1408`）：
+## 快速开始
 
-```rust
-bot.save_screenshot("base_frame.png")?;
+```bash
+cargo run                #
 ```
 
-> **注意**：请务必使用 `bot.capture()` / `save_screenshot()` 导出的原图进行标定，不要使用系统截图快捷键局部截图，以保证 DPI 缩放比例与运行时完全一致。
+任务 id 写错时 CLI 会列出所有可用任务。
 
----
+## 内置任务
 
-## 第二步：在网页工具中框选目标区域
+| 任务 id                 | 说明                |
+| ----------------------- | ------------------- |
+| `store_free_ads`        | 商城免费(N)广告全清 |
+| `xing_ji_tan_suo`       | 星际探索            |
+| `wujin_moshi_cj`        | 无尽模式自动出击    |
+| `wujin_moshi_shijie_js` | 世界模式自动出击    |
 
-1. 在浏览器中打开 **[Online Image BBox Overlay & Measure](https://wsmlby.github.io/webtools/bbox.html)**（纯本地运行，图片不会上传到任何服务器）。
-2. 点击 **Choose File** 选择 `base_frame.png`，或者直接复制图片后在页面任意位置按 `Ctrl + V` / `Cmd + V` 粘贴导入。
-3. 按住鼠标左键，从目标按钮/文字的**左上角**拖拽到**右下角**后松开，画面上会生成红色的边界框。
-4. 查看页面下方 **Box coordinates** 区域显示的坐标数据，它会同时提供以下两套数值：
-   - **绝对像素值**：左上角 `(x1, y1)`、右下角 `(x2, y2)` 以及矩形的宽高 `(width, height)`。
-   - **归一化相对值 (`0.0 ~ 1.0`)**：按图片总宽高自动换算好的比例坐标。
+任务在 GUI 中自动出现在按钮区，无需注册界面代码。
 
----
+## 开发新任务
 
-## 第三步：将测量结果填入 Rust 代码
-
-根据网页显示的 **Box coordinates**，你可以任选以下一种方式构造 `Roi`：
-
-### 方式 A：使用绝对像素（推荐，配合 `744x1408` 辅助函数）
-
-直接读取网页给出的 `x1`、`y1`、`width`、`height` 像素值：
+在 `src/tasks/` 新建文件并实现 `Task` trait，加入 `all_tasks()` 即可：
 
 ```rust
-// 假设网页显示：x1=120, y1=1040, width=500, height=180
-let roi = Roi::from_744x1408(120, 1040, 500, 180);
+impl Task for MyTask {
+    fn id(&self) -> &'static str { "my_task" }
+    fn name(&self) -> &'static str { "我的任务" }
+    fn run(&self, bot: &mut VisionBot) -> Result<TaskReport> {
+        // 等待图片出现并点击（轮询 + 模板匹配）
+        bot.wait_and_click(
+            &Target::Image { bytes: include_bytes!("../assets/my_btn.png"), threshold: 0.85 },
+            Roi::new(0.337, 0.682, 0.331, 0.077),
+            Duration::from_secs(10),
+        )?;
+        Ok(TaskReport { message: "完成".into() })
+    }
+}
 ```
 
-### 方式 B：使用归一化相对比例（不受基准分辨率限制）
-
-直接读取网页给出的相对值（`rel_x1, rel_y1` 与相对宽高 `rel_w, rel_h`）：
+常用能力：
 
 ```rust
-// Roi::new(起始x比例, 起始y比例, 宽度比例, 高度比例)
-let roi = Roi::new(0.161, 0.738, 0.672, 0.128);
+bot.capture()                                  // 截图（落盘 screenshot.png）
+bot.ocr_text(roi, 3, Duration::from_millis(400))? // OCR 该区域全部文本（自动重试）
+bot.wait_any(&[(&target, roi)], timeout, interval) // 等待任一目标出现
+bot.click(rel_x, rel_y)                        // 按当前模式点击归一化坐标
 ```
 
----
+`Target::Image`（灰度）与 `Target::ImageRgb`（彩色，约 3 倍耗时，颜色是关键区分依据时用）。
 
-## 实战避坑与标定技巧
+## ROI 标定
 
-- **搜索区域宁大勿小（留出安全边距）**：
-  框选 `Roi` 时，建议在目标按钮或文字四周多留出 `10 ~ 20` 像素（或约 `0.02` 的相对比例）作为缓冲，避免不同画面微调导致文字边缘被裁断。
-- **图像模板匹配 (`Target::Image`) 必须比 `Roi` 小**：
-  如果你使用的是小图模板匹配，确保 `Roi` 的宽高**严格大于**裁剪出的模板小图尺寸（建议四周至少多留 `10` 像素），否则会因裁剪框小于模板图而跳过匹配。
-- **底部边缘防越界**：
-  当目标位于窗口最底边（接近 `y = 1408` 或 `1.000`）时，建议将底边像素内收 `5 ~ 10` 像素（或相对坐标限制在 `0.985` 以内），防止坐标落在窗口边框外导致点击失效。
-- **多框选对比**：
-  如果需要同时标定多个区域，可以在网页中连续拖拽画出多个红框；需要重新测量时点击 **Clear Boxes** 清空即可。
+`Roi::new(x, y, w, h)` 使用 `0.0 ~ 1.0` 归一化比例，与窗口分辨率无关；也提供 `Roi::from_744x1408(px, py, pw, ph)` 像素便捷构造。
+
+用 [bbox 标定工具](https://wsmlby.github.io/webtools/bbox.html) 对 `bot.save_screenshot()` 导出的原图框选，按下图从 **Relative** 一行取值（前 2 个值是起点 `(x, y)`，`width/height` 对应比例是 `(w, h)`）：
+
+![RIO取值说明](./RIO取值说明.png)
+
+```rust
+// 对应上图：Roi::new(0.337, 0.682, 0.331, 0.077)
+```
+
+要点（详见 [docs/ROI标定指南.md](./docs/ROI标定指南.md)）：
+
+- 必须用 `save_screenshot()` 导出的原图标定，不要用系统截图（DPI 不一致）
+- 框选四周留 `10~20px`（约 `0.02`）安全边距
+- 模板小图尺寸必须**严格小于** Roi 区域
+- 目标贴近窗口底边时内收至 `0.985` 以内
+
+## 调试
+
+模板匹配/OCR 出问题时用 `src/vision_utils.rs` 的调试接口，产物按标签落盘 `debug/<标签>/`：
+
+```rust
+// 模板匹配：step1 模板图 / step2 搜索区域 / step4 红框绿十字标注结果
+vision_utils::match_template_debug(&frame, &tpl, roi, 0.85, "xjts")?;
+// OCR：打印全部识别文本，绿框命中 / 灰框其他
+bot.find_text_debug(&frame, "领取", roi, "linqu")?;
+```
+
+相似度长期低于 1.0 说明模板过期（窗口缩放/画面变化），重新从当前截图裁剪模板即可。
+
+## 架构
+
+| 模块                | 职责                                                   |
+| ------------------- | ------------------------------------------------------ |
+| `main.rs`           | 入口：无参数/gui → GUI；参数 → CLI 直跑任务            |
+| `vision.rs`         | `VisionBot`：窗口绑定、截图、OCR、模板匹配、点击、焦点 |
+| `vision_utils.rs`   | 匹配核心 + 调试可视化（无副作用，纯函数）              |
+| `click_background/` | 后台点击平台实现（macos/windows，模块只负责路由）      |
+| `gui/`              | egui 界面；worker 线程独占 VisionBot，通道通信         |
+| `tasks/`            | `Task` trait 与具体任务，一个任务一个文件              |
+| `assets/`           | 模板小图                                               |
+
+GUI 并发模型：UI 线程只渲染；worker 线程独占 `VisionBot`，`Cmd`/`Status` 两个 mpsc 通道通信，任务执行时按钮自动禁用，stdout 被劫持进日志面板。
