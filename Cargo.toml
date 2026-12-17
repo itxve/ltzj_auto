@@ -1,0 +1,28 @@
+[package]
+name = "ltzj_auto"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0"
+eframe = "0.29"
+enigo = "0.6"
+image = "0.25"
+imageproc = "0.25"
+oar-ocr = { version = "0.11", features = ["auto-download"] }
+xcap = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = { version = "0.24", features = ["elcapitan"] }
+foreign-types = "0.5"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+] }
